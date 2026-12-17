@@ -635,6 +635,31 @@ nav button.active {
   animation: pop 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.5);
 }
 
+.toast.undo {
+  bottom: calc(env(safe-area-inset-bottom) + 172px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 6px 6px 18px;
+  background: var(--card);
+  color: var(--text);
+}
+.toast.undo span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.toast.undo button {
+  flex: none;
+  padding: 8px 14px;
+  border: var(--line);
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 800;
+}
+
 /* ---------- Jubel beim Abhaken ---------- */
 
 .cheer {

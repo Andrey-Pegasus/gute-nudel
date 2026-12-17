@@ -42,6 +42,9 @@ const shortDate = (iso: string) => {
 
 type Tab = 'tasks' | 'shop' | 'log';
 type Run = (fn: () => Promise<void>) => void;
+/** Etwas, das gerade gelöscht wurde und sich noch zurückholen lässt */
+type Gone = { kind: 'task' | 'item'; id: string; title: string };
+type Remove = (g: Gone) => void;
 type Person = { name: string; color: string };
 
 // ---------- Pixel-Grafiken (eigene Zeichnungen, ein Zeichen = ein Pixel) ----------
@@ -270,7 +273,7 @@ function useProfiles(data: Data) {
 export default function App() {
   // undefined = wird noch geprüft, null = nicht angemeldet
   const [userId, setUserId] = useState<string | null | undefined>(undefined);
-  const [data, setData] = useState<Data>(EMPTY);
+  const [raw, setData] = useState<Data>(EMPTY);
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>('tasks');
   const [toast, setToast] = useState<string | null>(null);
@@ -281,7 +284,7 @@ export default function App() {
     setCheer({ x, y, key });
     window.setTimeout(() => setCheer((c) => (c?.key === key ? null : c)), 1800);
   }, []);
-  const who = useProfiles(data);
+  const who = useProfiles(raw);
 
   useEffect(() => {
     if (!supabase) return setUserId(LOCAL_USER);
@@ -324,6 +327,48 @@ export default function App() {
     [say]
   );
 
+  // Löschen mit Bedenkzeit: erst ausblenden, nach 5 Sekunden wirklich löschen
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [gone, setGone] = useState<Gone | null>(null);
+  const pending = useRef<{ g: Gone; timer: number } | null>(null);
+  const commit = useCallback(() => {
+    const p = pending.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    pending.current = null;
+    setGone((cur) => (cur?.id === p.g.id ? null : cur));
+    run(async () => {
+      try {
+        await (p.g.kind === 'task' ? backend.deleteTask(p.g.id) : backend.deleteItem(p.g.id));
+      } catch (e) {
+        setHidden((h) => h.filter((x) => x !== p.g.id));
+        throw e;
+      }
+    });
+  }, [run]);
+  const remove: Remove = useCallback(
+    (g) => {
+      commit();
+      pending.current = { g, timer: window.setTimeout(commit, 5000) };
+      setHidden((h) => [...h, g.id]);
+      setGone(g);
+    },
+    [commit]
+  );
+  const undo = () => {
+    const p = pending.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    pending.current = null;
+    setHidden((h) => h.filter((x) => x !== p.g.id));
+    setGone(null);
+  };
+  useEffect(() => {
+    // App wird geschlossen oder in den Hintergrund gelegt: nicht mehr warten
+    window.addEventListener('pagehide', commit);
+    return () => window.removeEventListener('pagehide', commit);
+  }, [commit]);
+
   const loading = (
     <div className="center">
       <Sprite rows={NUDEL} size={96} className="bounce" />
@@ -333,6 +378,13 @@ export default function App() {
   if (userId === null) return <AuthScreen />;
   if (!loaded) return loading;
 
+  const data: Data = hidden.length
+    ? {
+        ...raw,
+        tasks: raw.tasks.filter((t) => !hidden.includes(t.id)),
+        items: raw.items.filter((i) => !hidden.includes(i.id)),
+      }
+    : raw;
   const me = data.profiles.find((p) => p.id === userId);
   if (!me) return <NameScreen onSave={(name) => run(() => backend.saveProfile(userId, name))} />;
 
@@ -360,8 +412,8 @@ export default function App() {
       </header>
 
       <main>
-        {tab === 'tasks' && <Tasks data={data} me={me} run={run} celebrate={celebrate} />}
-        {tab === 'shop' && <Shopping data={data} me={me} run={run} />}
+        {tab === 'tasks' && <Tasks data={data} me={me} run={run} celebrate={celebrate} remove={remove} />}
+        {tab === 'shop' && <Shopping data={data} me={me} run={run} remove={remove} />}
         {tab === 'log' && <History data={data} me={me} run={run} />}
       </main>
 
@@ -373,6 +425,12 @@ export default function App() {
 
       {settings && <Settings me={me} person={who(me.id)} run={run} onClose={() => setSettings(false)} />}
       {toast && <div className="toast">{toast}</div>}
+      {gone && (
+        <div className="toast undo" key={gone.id} role="status">
+          <span>{gone.title}</span>
+          <button onClick={undo}>Rückgängig</button>
+        </div>
+      )}
       {cheer && <Cheer key={cheer.key} x={cheer.x} y={cheer.y} />}
     </div>
   );
@@ -433,11 +491,13 @@ function Tasks({
   me,
   run,
   celebrate,
+  remove,
 }: {
   data: Data;
   me: Profile;
   run: Run;
   celebrate: (x: number, y: number) => void;
+  remove: Remove;
 }) {
   const who = useProfiles(data);
   const [adding, setAdding] = useState(false);
@@ -574,7 +634,7 @@ function Tasks({
             <button
               className="btn danger"
               onClick={() => {
-                run(() => backend.deleteTask(open.id));
+                remove({ kind: 'task', id: open.id, title: open.title });
                 setOpen(null);
               }}
             >
@@ -796,7 +856,7 @@ function AddTask({
 
 // ---------- Einkauf ----------
 
-function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
+function Shopping({ data, me, run, remove }: { data: Data; me: Profile; run: Run; remove: Remove }) {
   const who = useProfiles(data);
   const [title, setTitle] = useState('');
   const [forUser, setForUser] = useState<string | null>(null);
@@ -883,7 +943,7 @@ function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
             <button
               className="btn danger"
               onClick={() => {
-                run(() => backend.deleteItem(detail.id));
+                remove({ kind: 'item', id: detail.id, title: detail.title });
                 setDetail(null);
               }}
             >
