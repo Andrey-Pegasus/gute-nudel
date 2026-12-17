@@ -3,6 +3,7 @@ import {
   backend,
   supabase,
   today,
+  addDays,
   LOCAL_USER,
   type Completion,
   type Data,
@@ -20,8 +21,6 @@ const INTERVALS: [number, string][] = [
   [14, 'alle 2 Wochen'],
   [30, 'monatlich'],
 ];
-const intervalLabel = (n: number | null) =>
-  INTERVALS.find(([d]) => d === n)?.[1] ?? `alle ${n} Tage`;
 
 const dayDiff = (date: string) => Math.round((Date.parse(date) - Date.parse(today())) / 864e5);
 const localDay = (iso: string) => {
@@ -352,6 +351,19 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
 
   const l = open && last.get(open.id);
 
+  // Flexible Planung: Fälligkeit tageweise verschieben oder einmal aussetzen
+  const dueDiff = open?.next_due ? dayDiff(open.next_due) : 0;
+  const dueLabel =
+    dueDiff < 0 ? 'überfällig' : dueDiff === 0 ? 'heute' : dueDiff === 1 ? 'morgen' : `${dueDiff} Tage`;
+  const move = (n: number) => {
+    if (open) run(() => backend.updateTask(open.id, { next_due: addDays(Math.max(dueDiff, 0) + n) }));
+  };
+  const skip = () => {
+    if (!open) return;
+    run(() => backend.updateTask(open.id, { next_due: addDays(open.interval_days ?? 7) }));
+    setOpen(null);
+  };
+
   return (
     <>
       {anytime.length > 0 && (
@@ -386,13 +398,41 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
         <Sheet onClose={() => setOpen(null)}>
           <h2>{open.title}</h2>
           <div className="meta">
-            {open.kind === 'recurring' && <span className="due">{intervalLabel(open.interval_days)}</span>}
             {l && (
               <span className="lastdone">
                 <Avatar p={who(l.done_by)} small /> {shortDate(l.done_at)}
               </span>
             )}
           </div>
+          {open.kind === 'recurring' && (
+            <>
+              <div className="stepper">
+                <button className="btn round" disabled={dueDiff <= 0} aria-label="Einen Tag früher" onClick={() => move(-1)}>
+                  −
+                </button>
+                <span>{dueLabel}</span>
+                <button className="btn round" aria-label="Einen Tag später" onClick={() => move(1)}>
+                  +
+                </button>
+                <button className="btn" onClick={skip}>
+                  Überspringen
+                </button>
+              </div>
+              <div className="segment wrap">
+                {INTERVALS.map(([d, label]) => (
+                  <button
+                    type="button"
+                    key={d}
+                    className={open.interval_days === d ? 'active' : ''}
+                    aria-pressed={open.interval_days === d}
+                    onClick={() => run(() => backend.updateTask(open.id, { interval_days: d }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <Effort value={open.effort} onChange={(effort) => run(() => backend.updateTask(open.id, { effort }))} />
           {open.kind !== 'anytime' && (
             <Assign
@@ -471,6 +511,7 @@ function Assign(p: {
             key={x.id}
             className={on ? 'active' : ''}
             aria-pressed={on}
+            aria-label={x.name}
             onClick={() => p.onChange(on ? null : x.id, on ? false : p.rotate)}
           >
             <Avatar p={who(x.id)} />

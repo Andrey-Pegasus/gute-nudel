@@ -56,7 +56,7 @@ export interface NewTask {
   rotate: boolean;
   effort: number;
 }
-export type TaskPatch = Partial<Pick<Task, 'assignee' | 'rotate' | 'effort'>>;
+export type TaskPatch = Partial<Pick<Task, 'assignee' | 'rotate' | 'effort' | 'next_due' | 'interval_days'>>;
 
 /** Wer ist nach dem Erledigen dran? Bei Rotation die Person nach der, die es gemacht hat. */
 export const nextAssignee = (t: Task, doneBy: string, profiles: Profile[]) => {

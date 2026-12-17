@@ -470,6 +470,8 @@ nav button.active {
   border-bottom: 0;
   border-radius: 26px 26px 0 0;
   background: var(--bg);
+  max-height: 92dvh;
+  overflow-y: auto;
   animation: up 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 .sheet,
@@ -498,6 +500,26 @@ nav button.active {
   color: var(--muted);
   font-size: 14px;
   font-weight: 700;
+}
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.stepper span {
+  flex: 1;
+  white-space: nowrap;
+  text-align: center;
+  font-weight: 800;
+}
+.stepper .round {
+  width: 44px;
+  height: 44px;
+  font-size: 24px;
+}
+.stepper .btn:not(.round) {
+  padding: 10px 14px;
+  font-size: 15px;
 }
 .rowbtns {
   display: flex;
