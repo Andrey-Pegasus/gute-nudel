@@ -721,6 +721,18 @@ nav button.active {
 .bounce {
   animation: bounce 1.4s steps(4) infinite;
 }
+.hop {
+  animation: hop 1.1s steps(3) infinite;
+}
+@keyframes hop {
+  0%,
+  100% {
+    transform: translateY(2px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
 @keyframes bounce {
   0%,
   100% {

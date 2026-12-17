@@ -320,13 +320,17 @@ export default function App() {
     (c) => c.done_by === me.id && dayDiff(localDay(c.done_at)) >= weekStart(0)
   ).length;
   const mood = doneThisWeek === 0 ? NUDEL_SAD : doneThisWeek < 3 ? NUDEL_OK : NUDEL;
+  // Nichts mehr offen: dann hüpft das Logo
+  const nothingDue = !data.tasks.some(
+    (t) => (t.kind === 'recurring' && dayDiff(t.next_due ?? today()) <= 0) || (t.kind === 'once' && !t.done)
+  );
   const openItems = data.items.filter((i) => !i.checked).length;
 
   return (
     <div className="app">
       <header>
         <div className="brand">
-          <Sprite rows={mood} size={40} />
+          <Sprite rows={mood} size={40} className={nothingDue ? 'hop' : ''} />
           <h1>Gute Nudel</h1>
         </div>
         <button className="avabtn" onClick={() => setSettings(true)} aria-label="Einstellungen">
@@ -478,12 +482,6 @@ function Tasks({
   return (
     <>
       {now.length > 0 && <ul className="list">{now.map(row)}</ul>}
-
-      {now.length === 0 && (
-        <div className="happy">
-          <Sprite rows={NUDEL} size={120} className="bounce" />
-        </div>
-      )}
 
       {later.length > 0 && <ul className="list later">{later.map(row)}</ul>}
 
@@ -808,12 +806,6 @@ function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
             </li>
           ))}
         </ul>
-      )}
-
-      {data.items.length === 0 && (
-        <div className="happy">
-          <Sprite rows={NUDEL} size={120} className="bounce" />
-        </div>
       )}
 
       {checked.length > 0 && (
