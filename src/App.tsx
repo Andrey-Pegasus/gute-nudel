@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import {
   backend,
   supabase,
@@ -53,6 +53,7 @@ const PAL: Record<string, string> = {
   p: '#ff9aa2',
   g: '#7ed06a',
   n: '#e9b168',
+  b: '#5bb8e8',
 };
 const NUDEL = [
   '....kkkkkk....',
@@ -66,6 +67,32 @@ const NUDEL = [
   '.kwwkwwwwkwwk.',
   '.kwwwkkkkwwwk.',
   '..kwwwwwwwwk..',
+  '...kkkkkkkk...',
+];
+/** Traurig: Mundwinkel unten und eine Träne (diese Woche noch nichts gemacht) */
+const NUDEL_SAD = [
+  ...NUDEL.slice(0, 7),
+  'kwwbwwwwwwwwwk',
+  '.kwwwkkkkwwwk.',
+  '.kwwkwwwwkwwk.',
+  ...NUDEL.slice(10),
+];
+/** Neutral: gerader Mund (ein oder zwei Dinge gemacht) */
+const NUDEL_OK = [...NUDEL.slice(0, 8), '.kwwwwwwwwwwk.', ...NUDEL.slice(9)];
+
+/** Die Nudel beim Jubeln: lachende Augen, offener Mund */
+const NUDEL_HAPPY = [
+  '....kkkkkk....',
+  '..kkyyyyyykk..',
+  '.kyyykyyykyyyk',
+  'kkkkkkkkkkkkkk',
+  'kwwwwwwwwwwwwk',
+  'kwwkwwwwwwkwwk',
+  'kwkwkwwwwkwkwk',
+  'kwpwwwwwwwwpwk',
+  '.kwwkkkkkkwwk.',
+  '.kwwwkppkwwwk.',
+  '..kwwwkkwwwk..',
   '...kkkkkkkk...',
 ];
 const ICON_TASKS = [
@@ -125,6 +152,72 @@ function Sprite({ rows, size, className = '' }: { rows: string[]; size: number; 
   );
 }
 
+const CONFETTI = ['#ffd23f', '#ff9aa2', '#7ed06a', '#5bb8e8', '#ff9a3c', '#c79bf2'];
+
+/** Ein Konfetti-Knall: Teile schießen von (cx, cy) nach außen und fallen dann */
+const burst = (cx: number, cy: number, count: number, power: number, delay: number) =>
+  Array.from({ length: count }, (_, i) => {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = power * (0.35 + Math.random() * 0.65);
+    const size = 7 + Math.round(Math.random() * 2) * 3;
+    const shape = i % 3; // Quadrat, Streifen, Punkt
+    return {
+      x: cx,
+      y: cy,
+      dx: Math.cos(angle) * dist,
+      dy: Math.sin(angle) * dist - power * 0.25,
+      color: CONFETTI[i % CONFETTI.length],
+      w: shape === 1 ? 5 : size,
+      h: shape === 1 ? size + 6 : size,
+      round: shape === 2,
+      delay: delay + Math.random() * 60,
+      spin: Math.round(Math.random() * 720 - 360),
+    };
+  });
+
+/** Jubel beim Abhaken: Konfetti platzt am Tipp-Punkt und neben der Nudel, die hochspringt */
+function Cheer({ x, y }: { x: number; y: number }) {
+  const { pops, bits } = useMemo(() => {
+    const mx = window.innerWidth / 2;
+    const my = window.innerHeight * 0.38 + 50;
+    const pops = [
+      { x, y, power: 180, count: 44, delay: 0 },
+      { x: mx - 100, y: my, power: 130, count: 20, delay: 180 },
+      { x: mx + 100, y: my, power: 130, count: 20, delay: 330 },
+    ];
+    return { pops, bits: pops.flatMap((p) => burst(p.x, p.y, p.count, p.power, p.delay)) };
+  }, [x, y]);
+  return (
+    <div className="cheer" aria-hidden>
+      {pops.map((p, i) => (
+        <b key={i} style={{ left: p.x, top: p.y, animationDelay: `${p.delay}ms` }} />
+      ))}
+      {bits.map((b, i) => (
+        <i
+          key={i}
+          style={
+            {
+              left: b.x,
+              top: b.y,
+              width: b.w,
+              height: b.h,
+              background: b.color,
+              borderRadius: b.round ? '50%' : 0,
+              animationDelay: `${b.delay}ms`,
+              '--dx': `${b.dx}px`,
+              '--dy': `${b.dy}px`,
+              '--spin': `${b.spin}deg`,
+            } as CSSProperties
+          }
+        />
+      ))}
+      <div className="cheer-nudel">
+        <Sprite rows={NUDEL_HAPPY} size={150} />
+      </div>
+    </div>
+  );
+}
+
 function Avatar({ p, small }: { p: Person; small?: boolean }) {
   return (
     <span className={`ava ${small ? 'small' : ''}`} style={{ background: p.color }} title={p.name}>
@@ -161,6 +254,12 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('tasks');
   const [toast, setToast] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
+  const [cheer, setCheer] = useState<{ x: number; y: number; key: number } | null>(null);
+  const celebrate = useCallback((x: number, y: number) => {
+    const key = Date.now();
+    setCheer({ x, y, key });
+    window.setTimeout(() => setCheer((c) => (c?.key === key ? null : c)), 1800);
+  }, []);
   const who = useProfiles(data);
 
   useEffect(() => {
@@ -216,13 +315,18 @@ export default function App() {
   const me = data.profiles.find((p) => p.id === userId);
   if (!me) return <NameScreen onSave={(name) => run(() => backend.saveProfile(userId, name))} />;
 
+  // Laune des Logos: was ich diese Woche schon gemacht habe
+  const doneThisWeek = data.completions.filter(
+    (c) => c.done_by === me.id && dayDiff(localDay(c.done_at)) >= weekStart(0)
+  ).length;
+  const mood = doneThisWeek === 0 ? NUDEL_SAD : doneThisWeek < 3 ? NUDEL_OK : NUDEL;
   const openItems = data.items.filter((i) => !i.checked).length;
 
   return (
     <div className="app">
       <header>
         <div className="brand">
-          <Sprite rows={NUDEL} size={40} />
+          <Sprite rows={mood} size={40} />
           <h1>Gute Nudel</h1>
         </div>
         <button className="avabtn" onClick={() => setSettings(true)} aria-label="Einstellungen">
@@ -231,7 +335,7 @@ export default function App() {
       </header>
 
       <main>
-        {tab === 'tasks' && <Tasks data={data} me={me} run={run} say={say} />}
+        {tab === 'tasks' && <Tasks data={data} me={me} run={run} celebrate={celebrate} />}
         {tab === 'shop' && <Shopping data={data} me={me} run={run} />}
         {tab === 'log' && <History data={data} me={me} run={run} />}
       </main>
@@ -244,6 +348,7 @@ export default function App() {
 
       {settings && <Settings me={me} person={who(me.id)} run={run} onClose={() => setSettings(false)} />}
       {toast && <div className="toast">{toast}</div>}
+      {cheer && <Cheer key={cheer.key} x={cheer.x} y={cheer.y} />}
     </div>
   );
 }
@@ -298,7 +403,17 @@ function QuickChip({ t, onDone, onOpen }: { t: Task; onDone: () => void; onOpen:
   );
 }
 
-function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say: (m: string) => void }) {
+function Tasks({
+  data,
+  me,
+  run,
+  celebrate,
+}: {
+  data: Data;
+  me: Profile;
+  run: Run;
+  celebrate: (x: number, y: number) => void;
+}) {
   const who = useProfiles(data);
   const [adding, setAdding] = useState(false);
   const [openId, setOpen] = useState<string | null>(null);
@@ -321,17 +436,16 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
   const rank = (t: Task) => (t.assignee === me.id ? 0 : t.assignee ? 2 : 1);
   const now = [...due, ...once].sort((a, b) => rank(a) - rank(b));
 
-  const complete = (t: Task) =>
-    run(async () => {
-      await backend.completeTask(t, me.id, data.profiles);
-      say(`✓ ${t.title}`);
-    });
+  const complete = (t: Task, at: { clientX: number; clientY: number }) => {
+    celebrate(at.clientX, at.clientY);
+    run(() => backend.completeTask(t, me.id, data.profiles));
+  };
 
   const row = (t: Task) => {
     const diff = t.kind === 'recurring' && t.next_due ? dayDiff(t.next_due) : 0;
     return (
       <li key={t.id}>
-        <button className="check" onClick={() => complete(t)} aria-label={`${t.title} erledigen`} />
+        <button className="check" onClick={(e) => complete(t, e)} aria-label={`${t.title} erledigen`} />
         <button className="title" onClick={() => setOpen(t.id)}>
           {t.title}
         </button>
@@ -447,8 +561,8 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
             </button>
             <button
               className="btn primary"
-              onClick={() => {
-                complete(open);
+              onClick={(e) => {
+                complete(open, e);
                 setOpen(null);
               }}
             >
