@@ -30,6 +30,9 @@ export interface Completion {
   title: string;
   done_by: string;
   done_at: string;
+  /** Stand der Aufgabe vor dem Abhaken, damit sich das Abhaken zurücknehmen lässt */
+  prev_due: string | null;
+  prev_assignee: string | null;
 }
 export interface Item {
   id: string;
@@ -70,10 +73,11 @@ export interface Backend {
   onChange(cb: () => void): () => void;
   saveProfile(id: string, name: string): Promise<void>;
   addTask(t: NewTask): Promise<void>;
-  completeTask(t: Task, userId: string, profiles: Profile[]): Promise<void>;
+  completeTask(t: Task, userId: string, profiles: Profile[]): Promise<Completion>;
   updateTask(id: string, patch: TaskPatch): Promise<void>;
   deleteTask(id: string): Promise<void>;
-  undoCompletion(c: Completion): Promise<void>;
+  /** restore: die Aufgabe auf den Stand vor dem Abhaken zurücksetzen (nur bei der letzten Erledigung sinnvoll) */
+  undoCompletion(c: Completion, restore: boolean): Promise<void>;
   addItem(title: string, userId: string, forUser: string | null): Promise<void>;
   toggleItem(i: Item, userId: string): Promise<void>;
   updateItem(id: string, patch: { note: string | null }): Promise<void>;
@@ -139,7 +143,19 @@ function cloudBackend(sb: SupabaseClient): Backend {
       notify();
     },
     async completeTask(t, userId, profiles) {
-      await ok(sb.from('completions').insert({ task_id: t.id, title: t.title, done_by: userId }));
+      const c = await ok(
+        sb
+          .from('completions')
+          .insert({
+            task_id: t.id,
+            title: t.title,
+            done_by: userId,
+            prev_due: t.kind === 'recurring' ? t.next_due : null,
+            prev_assignee: t.assignee,
+          })
+          .select()
+          .single()
+      );
       if (t.kind === 'recurring')
         await ok(
           sb
@@ -149,6 +165,7 @@ function cloudBackend(sb: SupabaseClient): Backend {
         );
       if (t.kind === 'once') await ok(sb.from('tasks').update({ done: true }).eq('id', t.id));
       notify();
+      return c as Completion;
     },
     async updateTask(id, patch) {
       await ok(sb.from('tasks').update(patch).eq('id', id));
@@ -158,10 +175,19 @@ function cloudBackend(sb: SupabaseClient): Backend {
       await ok(sb.from('tasks').delete().eq('id', id));
       notify();
     },
-    async undoCompletion(c) {
+    async undoCompletion(c, restore) {
       await ok(sb.from('completions').delete().eq('id', c.id));
-      if (c.task_id)
+      if (c.task_id) {
         await ok(sb.from('tasks').update({ done: false }).eq('id', c.task_id).eq('kind', 'once'));
+        if (restore)
+          await ok(
+            sb
+              .from('tasks')
+              .update(c.prev_due ? { next_due: c.prev_due, assignee: c.prev_assignee } : { next_due: today() })
+              .eq('id', c.task_id)
+              .eq('kind', 'recurring')
+          );
+      }
       notify();
     },
     async addItem(title, userId, forUser) {
@@ -257,9 +283,18 @@ function localBackend(): Backend {
           created_at: now(),
         });
       }),
-    completeTask: (t, userId) =>
-      change((d) => {
-        d.completions.push({ id: id(), task_id: t.id, title: t.title, done_by: userId, done_at: now() });
+    completeTask: async (t, userId) => {
+      const c: Completion = {
+        id: id(),
+        task_id: t.id,
+        title: t.title,
+        done_by: userId,
+        done_at: now(),
+        prev_due: t.kind === 'recurring' ? t.next_due : null,
+        prev_assignee: t.assignee,
+      };
+      await change((d) => {
+        d.completions.push(c);
         const task = d.tasks.find((x) => x.id === t.id);
         if (!task) return;
         if (task.kind === 'recurring') {
@@ -267,7 +302,9 @@ function localBackend(): Backend {
           task.assignee = nextAssignee(task, userId, d.profiles);
         }
         if (task.kind === 'once') task.done = true;
-      }),
+      });
+      return c;
+    },
     updateTask: (tid, patch) =>
       change((d) => {
         const task = d.tasks.find((x) => x.id === tid);
@@ -277,11 +314,15 @@ function localBackend(): Backend {
       change((d) => {
         d.tasks = d.tasks.filter((t) => t.id !== tid);
       }),
-    undoCompletion: (c) =>
+    undoCompletion: (c, restore) =>
       change((d) => {
         d.completions = d.completions.filter((x) => x.id !== c.id);
         const task = d.tasks.find((x) => x.id === c.task_id);
         if (task?.kind === 'once') task.done = false;
+        if (task?.kind === 'recurring' && restore) {
+          task.next_due = c.prev_due ?? today();
+          if (c.prev_due) task.assignee = c.prev_assignee;
+        }
       }),
     addItem: (title, userId, forUser) =>
       change((d) => {

@@ -45,6 +45,8 @@ type Run = (fn: () => Promise<void>) => void;
 /** Etwas, das gerade gelöscht wurde und sich noch zurückholen lässt */
 type Gone = { kind: 'task' | 'item'; id: string; title: string };
 type Remove = (g: Gone) => void;
+/** Kurze Einblendung mit „Rückgängig“ nach dem Löschen oder Abhaken */
+type Snack = { id: string; title: string; icon: string; undo: () => void };
 type Person = { name: string; color: string };
 
 // ---------- Pixel-Grafiken (eigene Zeichnungen, ein Zeichen = ein Pixel) ----------
@@ -329,14 +331,14 @@ export default function App() {
 
   // Löschen mit Bedenkzeit: erst ausblenden, nach 5 Sekunden wirklich löschen
   const [hidden, setHidden] = useState<string[]>([]);
-  const [gone, setGone] = useState<Gone | null>(null);
+  const [snack, setSnack] = useState<Snack | null>(null);
   const pending = useRef<{ g: Gone; timer: number } | null>(null);
   const commit = useCallback(() => {
     const p = pending.current;
     if (!p) return;
     window.clearTimeout(p.timer);
     pending.current = null;
-    setGone((cur) => (cur?.id === p.g.id ? null : cur));
+    setSnack((cur) => (cur?.id === p.g.id ? null : cur));
     run(async () => {
       try {
         await (p.g.kind === 'task' ? backend.deleteTask(p.g.id) : backend.deleteItem(p.g.id));
@@ -346,23 +348,40 @@ export default function App() {
       }
     });
   }, [run]);
-  const remove: Remove = useCallback(
-    (g) => {
-      commit();
-      pending.current = { g, timer: window.setTimeout(commit, 5000) };
-      setHidden((h) => [...h, g.id]);
-      setGone(g);
-    },
-    [commit]
-  );
-  const undo = () => {
+  const undo = useCallback(() => {
     const p = pending.current;
     if (!p) return;
     window.clearTimeout(p.timer);
     pending.current = null;
     setHidden((h) => h.filter((x) => x !== p.g.id));
-    setGone(null);
-  };
+    setSnack(null);
+  }, []);
+  const remove: Remove = useCallback(
+    (g) => {
+      commit();
+      pending.current = { g, timer: window.setTimeout(commit, 5000) };
+      setHidden((h) => [...h, g.id]);
+      setSnack({ id: g.id, title: g.title, icon: '×', undo });
+    },
+    [commit, undo]
+  );
+  // Nach dem Abhaken: kurz anbieten, es zurückzunehmen
+  const done = useCallback(
+    (c: Completion) => {
+      commit();
+      setSnack({
+        id: c.id,
+        title: c.title,
+        icon: '✓',
+        undo: () => {
+          setSnack(null);
+          run(() => backend.undoCompletion(c, true));
+        },
+      });
+      window.setTimeout(() => setSnack((cur) => (cur?.id === c.id ? null : cur)), 5000);
+    },
+    [commit, run]
+  );
   useEffect(() => {
     // App wird geschlossen oder in den Hintergrund gelegt: nicht mehr warten
     window.addEventListener('pagehide', commit);
@@ -412,7 +431,7 @@ export default function App() {
       </header>
 
       <main>
-        {tab === 'tasks' && <Tasks data={data} me={me} run={run} celebrate={celebrate} remove={remove} />}
+        {tab === 'tasks' && <Tasks data={data} me={me} run={run} celebrate={celebrate} remove={remove} done={done} />}
         {tab === 'shop' && <Shopping data={data} me={me} run={run} remove={remove} />}
         {tab === 'log' && <History data={data} me={me} run={run} />}
       </main>
@@ -425,10 +444,12 @@ export default function App() {
 
       {settings && <Settings me={me} person={who(me.id)} run={run} onClose={() => setSettings(false)} />}
       {toast && <div className="toast">{toast}</div>}
-      {gone && (
-        <div className="toast undo" key={gone.id} role="status">
-          <span>{gone.title}</span>
-          <button onClick={undo}>Rückgängig</button>
+      {snack && (
+        <div className="toast undo" key={snack.id} role="status">
+          <span>
+            {snack.icon} {snack.title}
+          </span>
+          <button onClick={snack.undo}>Rückgängig</button>
         </div>
       )}
       {cheer && <Cheer key={cheer.key} x={cheer.x} y={cheer.y} />}
@@ -492,12 +513,14 @@ function Tasks({
   run,
   celebrate,
   remove,
+  done,
 }: {
   data: Data;
   me: Profile;
   run: Run;
   celebrate: (x: number, y: number) => void;
   remove: Remove;
+  done: (c: Completion) => void;
 }) {
   const who = useProfiles(data);
   const [adding, setAdding] = useState(false);
@@ -517,16 +540,24 @@ function Tasks({
   const later = recurring.filter((t) => dayDiff(t.next_due ?? today()) > 0);
   const once = data.tasks.filter((t) => t.kind === 'once' && !t.done);
   const anytime = data.tasks.filter((t) => t.kind === 'anytime');
-  // Meine Aufgaben zuerst, dann freie, dann die der anderen
-  const rank = (t: Task) => (t.assignee === me.id ? 0 : t.assignee ? 2 : 1);
-  const now = [...due, ...once].sort((a, b) => rank(a) - rank(b));
+  const now = [...due, ...once];
+  // Mit mehreren Personen: erst meine, dann freie zum Nehmen, dann die der anderen
+  const shared = data.profiles.length > 1;
+  const groups = [
+    { id: me.id, tasks: now.filter((t) => t.assignee === me.id) },
+    { id: null, tasks: now.filter((t) => !t.assignee) },
+    ...data.profiles
+      .filter((p) => p.id !== me.id)
+      .map((p) => ({ id: p.id as string | null, tasks: now.filter((t) => t.assignee === p.id) })),
+  ].filter((g) => g.tasks.length > 0);
+  const take = (t: Task) => run(() => backend.updateTask(t.id, { assignee: me.id }));
 
   const complete = (t: Task, at: { clientX: number; clientY: number }) => {
     celebrate(at.clientX, at.clientY);
-    run(() => backend.completeTask(t, me.id, data.profiles));
+    run(async () => done(await backend.completeTask(t, me.id, data.profiles)));
   };
 
-  const row = (t: Task) => {
+  const row = (t: Task, grouped = false) => {
     const diff = t.kind === 'recurring' && t.next_due ? dayDiff(t.next_due) : 0;
     return (
       <li key={t.id}>
@@ -535,7 +566,12 @@ function Tasks({
           {t.title}
           {t.note && <small>{t.note}</small>}
         </button>
-        {t.assignee && <Avatar p={who(t.assignee)} small />}
+        {!grouped && t.assignee && <Avatar p={who(t.assignee)} small />}
+        {grouped && !t.assignee && (
+          <button className="take" onClick={() => take(t)} aria-label={`${t.title} nehmen`}>
+            Nehmen
+          </button>
+        )}
         {diff < 0 && (
           <span className="due late" aria-label="überfällig">
             !
@@ -563,9 +599,20 @@ function Tasks({
 
   return (
     <>
-      {now.length > 0 && <ul className="list">{now.map(row)}</ul>}
+      {!shared && now.length > 0 && <ul className="list">{now.map((t) => row(t))}</ul>}
 
-      {later.length > 0 && <ul className="list later">{later.map(row)}</ul>}
+      {shared &&
+        groups.map((g) => (
+          <section className="group" key={g.id ?? 'frei'}>
+            <div className="personhead">
+              {g.id ? <Avatar p={who(g.id)} small /> : <span className="ava small free" />}
+              {g.id ? who(g.id).name : 'Frei'}
+            </div>
+            <ul className="list">{g.tasks.map((t) => row(t, true))}</ul>
+          </section>
+        ))}
+
+      {later.length > 0 && <ul className="list later">{later.map((t) => row(t))}</ul>}
 
       <button
         className={`fab ${data.tasks.length === 0 ? 'pulse' : ''}`}
@@ -720,10 +767,9 @@ function Assign(p: {
           type="button"
           className={`rot ${p.rotate ? 'active' : ''}`}
           aria-pressed={p.rotate}
-          aria-label="Abwechselnd"
           onClick={() => p.onChange(p.assignee ?? p.meId, !p.rotate)}
         >
-          ↻
+          <b>↻</b> Abwechselnd
         </button>
       )}
     </div>
@@ -1055,7 +1101,8 @@ function History({ data, me, run }: { data: Data; me: Profile; run: Run }) {
           <button
             className="btn danger wide"
             onClick={() => {
-              run(() => backend.undoCompletion(open));
+              const latest = !data.completions.some((x) => x.task_id === open.task_id && x.done_at > open.done_at);
+              run(() => backend.undoCompletion(open, latest));
               setOpen(null);
             }}
           >

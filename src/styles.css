@@ -338,6 +338,26 @@ input:focus {
   font-weight: 800;
   font-size: 18px;
 }
+.group {
+  display: grid;
+  gap: 8px;
+}
+.ava.free {
+  border-style: dashed;
+  border-color: var(--muted);
+  background: transparent;
+}
+.take {
+  flex: none;
+  padding: 5px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+}
 .personhead.idle {
   opacity: 0.5;
 }
@@ -380,10 +400,11 @@ input:focus {
   box-shadow: var(--drop);
 }
 .people .rot {
-  min-width: 46px;
-  padding: 4px 12px;
-  justify-content: center;
-  font-size: 22px;
+  min-height: 44px;
+  padding: 4px 14px;
+}
+.people .rot b {
+  font-size: 20px;
   line-height: 1;
 }
 .people .ava {

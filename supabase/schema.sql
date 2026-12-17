@@ -28,7 +28,10 @@ create table public.completions (
   task_id uuid references public.tasks (id) on delete set null,
   title text not null,
   done_by uuid not null references public.profiles (id),
-  done_at timestamptz not null default now()
+  done_at timestamptz not null default now(),
+  -- Stand der Aufgabe vor dem Abhaken, damit sich das Abhaken zurücknehmen lässt
+  prev_due date,
+  prev_assignee uuid references public.profiles (id) on delete set null
 );
 create index completions_done_at on public.completions (done_at desc);
 
