@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { announceDone, disablePush, enablePush, pushEnabled, pushSupported } from './push';
 import {
   backend,
   supabase,
@@ -366,27 +367,51 @@ export default function App() {
     [commit, undo]
   );
   // Nach dem Abhaken: kurz anbieten, es zurückzunehmen
+  const announce = useRef<{ id: string; timer: number } | null>(null);
+  const flushAnnounce = useCallback(() => {
+    const a = announce.current;
+    if (!a) return;
+    window.clearTimeout(a.timer);
+    announce.current = null;
+    announceDone(a.id);
+  }, []);
   const done = useCallback(
     (c: Completion) => {
       commit();
+      // Den anderen erst Bescheid geben, wenn es nicht mehr zurückgenommen wird
+      flushAnnounce();
+      announce.current = { id: c.id, timer: window.setTimeout(flushAnnounce, 5000) };
       setSnack({
         id: c.id,
         title: c.title,
         icon: '✓',
         undo: () => {
           setSnack(null);
+          if (announce.current?.id === c.id) {
+            window.clearTimeout(announce.current.timer);
+            announce.current = null;
+          }
           run(() => backend.undoCompletion(c, true));
         },
       });
       window.setTimeout(() => setSnack((cur) => (cur?.id === c.id ? null : cur)), 5000);
     },
-    [commit, run]
+    [commit, run, flushAnnounce]
   );
   useEffect(() => {
     // App wird geschlossen oder in den Hintergrund gelegt: nicht mehr warten
-    window.addEventListener('pagehide', commit);
-    return () => window.removeEventListener('pagehide', commit);
-  }, [commit]);
+    const leave = () => {
+      commit();
+      flushAnnounce();
+    };
+    const hide = () => document.visibilityState === 'hidden' && flushAnnounce();
+    window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, [commit, flushAnnounce]);
 
   const loading = (
     <div className="center">
@@ -1183,6 +1208,24 @@ function NameScreen({ onSave }: { onSave: (name: string) => void }) {
 
 function Settings({ me, person, run, onClose }: { me: Profile; person: Person; run: Run; onClose: () => void }) {
   const [name, setName] = useState(me.name);
+  // null = wird noch geprüft
+  const [push, setPush] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    pushEnabled().then(setPush, () => setPush(false));
+  }, []);
+  const togglePush = () => {
+    setBusy(true);
+    run(async () => {
+      try {
+        if (push) await disablePush();
+        else await enablePush(me.id);
+        setPush(!push);
+      } finally {
+        setBusy(false);
+      }
+    });
+  };
   return (
     <Sheet onClose={onClose}>
       <form
@@ -1196,9 +1239,31 @@ function Settings({ me, person, run, onClose }: { me: Profile; person: Person; r
           <Avatar p={{ ...person, name: name || person.name }} />
           <input aria-label="Dein Name" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
+        {supabase &&
+          (pushSupported() ? (
+            <button
+              type="button"
+              className={`btn wide ${push ? 'on' : ''}`}
+              aria-pressed={!!push}
+              disabled={busy || push === null}
+              onClick={togglePush}
+            >
+              {push ? '🔔 Benachrichtigungen an' : '🔕 Benachrichtigungen aus'}
+            </button>
+          ) : (
+            <p className="hint">🔔 Für Benachrichtigungen die App zum Startbildschirm hinzufügen</p>
+          ))}
         <div className="rowbtns">
           {supabase && (
-            <button type="button" className="btn" onClick={() => supabase!.auth.signOut()}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                disablePush()
+                  .catch(() => {})
+                  .then(() => supabase!.auth.signOut())
+              }
+            >
               Abmelden
             </button>
           )}
