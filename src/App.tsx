@@ -14,13 +14,16 @@ import {
 
 const EMPTY: Data = { profiles: [], tasks: [], completions: [], items: [] };
 const COLORS = ['#ff9a3c', '#5bb8e8', '#8fd16a', '#c79bf2'];
-const INTERVALS: [number, string][] = [
-  [1, 'täglich'],
-  [2, 'alle 2 Tage'],
-  [7, 'wöchentlich'],
-  [14, 'alle 2 Wochen'],
-  [30, 'monatlich'],
+/** Rhythmus = Einheit × Abstand, gespeichert in Tagen: [Tage, Name, Wort für „jede"] */
+const UNITS: [number, string, string][] = [
+  [1, 'Tag', 'jeden'],
+  [7, 'Woche', 'jede'],
+  [30, 'Monat', 'jeden'],
 ];
+const splitInterval = (days: number): [number, number] => {
+  const unit = days % 30 === 0 ? 30 : days % 7 === 0 ? 7 : 1;
+  return [unit, days / unit];
+};
 
 const dayDiff = (date: string) => Math.round((Date.parse(date) - Date.parse(today())) / 864e5);
 const localDay = (iso: string) => {
@@ -285,7 +288,7 @@ function useLongPress(fn: () => void) {
   };
 }
 
-/** Spontane Aufgabe: Tippen = erledigt, lange drücken = Details */
+/** Vorlage: Tippen = als offene Aufgabe eintragen, lange drücken = Details */
 function QuickChip({ t, onDone, onOpen }: { t: Task; onDone: () => void; onOpen: () => void }) {
   const lp = useLongPress(onOpen);
   return (
@@ -360,14 +363,6 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
 
   return (
     <>
-      {anytime.length > 0 && (
-        <div className="quicks">
-          {anytime.map((t) => (
-            <QuickChip key={t.id} t={t} onDone={() => complete(t)} onOpen={() => setOpen(t.id)} />
-          ))}
-        </div>
-      )}
-
       {now.length > 0 && <ul className="list">{now.map(row)}</ul>}
 
       {now.length === 0 && (
@@ -386,7 +381,19 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
         +
       </button>
 
-      {adding && <AddTask data={data} me={me} run={run} onClose={() => setAdding(false)} />}
+      {adding && (
+        <AddTask
+          data={data}
+          me={me}
+          run={run}
+          presets={anytime}
+          onOpen={(id) => {
+            setAdding(false);
+            setOpen(id);
+          }}
+          onClose={() => setAdding(false)}
+        />
+      )}
 
       {open && (
         <Sheet onClose={() => setOpen(null)}>
@@ -412,19 +419,10 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
                   Überspringen
                 </button>
               </div>
-              <div className="segment wrap">
-                {INTERVALS.map(([d, label]) => (
-                  <button
-                    type="button"
-                    key={d}
-                    className={open.interval_days === d ? 'active' : ''}
-                    aria-pressed={open.interval_days === d}
-                    onClick={() => run(() => backend.updateTask(open.id, { interval_days: d }))}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <Rhythm
+                value={open.interval_days ?? 7}
+                onChange={(d) => run(() => backend.updateTask(open.id, { interval_days: d }))}
+              />
             </>
           )}
           {open.kind !== 'anytime' && (
@@ -459,6 +457,36 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
           </div>
         </Sheet>
       )}
+    </>
+  );
+}
+
+/** Rhythmus wählen: erst die Einheit, dann der Abstand */
+function Rhythm({ value, onChange }: { value: number; onChange: (days: number) => void }) {
+  const [unit, n] = splitInterval(value);
+  const each = UNITS.find((u) => u[0] === unit)![2];
+  return (
+    <>
+      <div className="segment" role="group" aria-label="Einheit">
+        {UNITS.map(([d, label]) => (
+          <button
+            type="button"
+            key={d}
+            className={unit === d ? 'active' : ''}
+            aria-pressed={unit === d}
+            onClick={() => onChange(d * Math.min(n, 3))}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="segment" role="group" aria-label="Abstand">
+        {[1, 2, 3].map((k) => (
+          <button type="button" key={k} className={n === k ? 'active' : ''} aria-pressed={n === k} onClick={() => onChange(unit * k)}>
+            {k === 1 ? each : `alle ${k}`}
+          </button>
+        ))}
+      </div>
     </>
   );
 }
@@ -507,71 +535,125 @@ function Assign(p: {
   );
 }
 
-function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run; onClose: () => void }) {
+function AddTask({
+  data,
+  me,
+  run,
+  presets,
+  onOpen,
+  onClose,
+}: {
+  data: Data;
+  me: Profile;
+  run: Run;
+  presets: Task[];
+  onOpen: (id: string) => void;
+  onClose: () => void;
+}) {
+  // Vorlage antippen: als offene Aufgabe in die Liste legen (nicht doppelt)
+  const pick = (t: Task) => {
+    if (!data.tasks.some((x) => x.kind === 'once' && !x.done && x.title === t.title))
+      run(() => backend.addTask({ title: t.title, kind: 'once', interval_days: null, assignee: null, rotate: false }));
+    onClose();
+  };
+  // Schritt für Schritt: was + Art -> (wie oft) -> (wer)
+  const [step, setStep] = useState<'what' | 'often' | 'who'>('what');
   const [title, setTitle] = useState('');
-  const [kind, setKind] = useState<Kind>('recurring');
+  const [kind, setKind] = useState<Kind>('once');
   const [interval, setIntervalDays] = useState(7);
   const [assignee, setAssignee] = useState<string | null>(null);
   const [rotate, setRotate] = useState(false);
+  const t = title.trim();
+  const hasPeople = data.profiles.length > 1;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const t = title.trim();
-    if (!t) return;
+  const create = (k: Kind) => {
     run(() =>
       backend.addTask({
         title: t,
-        kind,
-        interval_days: kind === 'recurring' ? interval : null,
-        assignee: kind === 'anytime' ? null : assignee,
-        rotate: kind === 'recurring' && rotate,
+        kind: k,
+        interval_days: k === 'recurring' ? interval : null,
+        assignee,
+        rotate: k === 'recurring' && rotate,
       })
     );
     onClose();
   };
+  // Art antippen heißt zugleich „weiter"
+  const choose = (k: Kind) => {
+    if (!t) return;
+    setKind(k);
+    if (k === 'recurring') setStep('often');
+    else if (hasPeople) setStep('who');
+    else create(k);
+  };
+  const next = () => {
+    if (step === 'what') choose('once');
+    else if (step === 'often' && hasPeople) setStep('who');
+    else create(kind);
+  };
+  const back = () => setStep(step === 'who' && kind === 'recurring' ? 'often' : 'what');
 
   return (
     <Sheet onClose={onClose}>
-      <form onSubmit={submit}>
-        <input autoFocus placeholder="Was?" aria-label="Aufgabe" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <div className="segment">
-          {(
-            [
-              ['recurring', 'Regelmäßig'],
-              ['once', 'Einmal'],
-              ['anytime', 'Spontan'],
-            ] as [Kind, string][]
-          ).map(([k, label]) => (
-            <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => setKind(k)}>
-              {label}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          next();
+        }}
+      >
+        {step !== 'what' && (
+          <div className="stephead">
+            <button type="button" className="btn round" aria-label="Zurück" onClick={back}>
+              ‹
             </button>
-          ))}
-        </div>
-        {kind === 'recurring' && (
-          <div className="segment wrap">
-            {INTERVALS.map(([d, label]) => (
-              <button type="button" key={d} className={interval === d ? 'active' : ''} onClick={() => setIntervalDays(d)}>
-                {label}
-              </button>
-            ))}
+            <h2>{t}</h2>
           </div>
         )}
-        {kind !== 'anytime' && (
-          <Assign
-            data={data}
-            meId={me.id}
-            assignee={assignee}
-            rotate={kind === 'recurring' && rotate}
-            canRotate={kind === 'recurring'}
-            onChange={(a, r) => {
-              setAssignee(a);
-              setRotate(r);
-            }}
-          />
+
+        {step === 'what' && (
+          <>
+            <input autoFocus={presets.length === 0} placeholder="Was?" aria-label="Aufgabe" value={title} onChange={(e) => setTitle(e.target.value)} />
+            {presets.length > 0 && (
+              <div className="quicks">
+                {presets.map((p) => (
+                  <QuickChip key={p.id} t={p} onDone={() => pick(p)} onOpen={() => onOpen(p.id)} />
+                ))}
+              </div>
+            )}
+            <div className="rowbtns">
+              <button type="button" className="btn primary" disabled={!t} onClick={() => choose('once')}>
+                Einmal
+              </button>
+              <button type="button" className="btn" disabled={!t} onClick={() => choose('recurring')}>
+                Regelmäßig
+              </button>
+            </div>
+          </>
         )}
-        <button className="btn primary wide" disabled={!title.trim()}>
-          OK
-        </button>
+
+        {step === 'often' && (
+          <>
+            <Rhythm value={interval} onChange={setIntervalDays} />
+            <button className="btn primary wide">{hasPeople ? 'Weiter' : 'OK'}</button>
+          </>
+        )}
+
+        {step === 'who' && (
+          <>
+            <Assign
+              data={data}
+              meId={me.id}
+              assignee={assignee}
+              rotate={kind === 'recurring' && rotate}
+              canRotate={kind === 'recurring'}
+              onChange={(a, r) => {
+                setAssignee(a);
+                setRotate(r);
+              }}
+            />
+            <button className="btn primary wide">OK</button>
+          </>
+        )}
       </form>
     </Sheet>
   );
