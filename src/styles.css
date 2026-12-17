@@ -1,29 +1,19 @@
 :root {
-  --bg: #d5ecc8;
-  --card: #fffaf0;
-  --soft: #f3e8d2;
-  --ink: #2b2118;
-  --text: #2b2118;
-  --muted: #8a7d68;
+  /* Nur dunkel: Nachtwiese */
+  --bg: #23322c;
+  --card: #35453d;
+  --soft: #43554b;
+  --ink: #0e1512;
+  --text: #fbf3e2;
+  --muted: #b3bdae;
   --accent: #ffd23f;
   --on-accent: #2b2118;
   --danger: #f0624d;
   --ok: #7ed06a;
-  --dot: rgba(255, 255, 255, 0.45);
+  --dot: rgba(255, 255, 255, 0.05);
   --line: 3px solid var(--ink);
   --drop: 0 4px 0 var(--ink);
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #23322c;
-    --card: #35453d;
-    --soft: #43554b;
-    --ink: #0e1512;
-    --text: #fbf3e2;
-    --muted: #b3bdae;
-    --dot: rgba(255, 255, 255, 0.05);
-  }
+  color-scheme: dark;
 }
 
 * {
