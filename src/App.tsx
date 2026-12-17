@@ -226,6 +226,27 @@ function Avatar({ p, small }: { p: Person; small?: boolean }) {
   );
 }
 
+/** Notiz: speichert beim Verlassen des Felds oder mit Enter */
+function NoteField({ value, onSave }: { value: string | null; onSave: (note: string | null) => void }) {
+  const [text, setText] = useState(value ?? '');
+  const save = () => {
+    const v = text.trim() || null;
+    if (v !== (value ?? null)) onSave(v);
+  };
+  return (
+    <input
+      placeholder="Notiz"
+      aria-label="Notiz"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 function Sheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return (
     <div className="overlay" onClick={onClose}>
@@ -452,6 +473,7 @@ function Tasks({
         <button className="check" onClick={(e) => complete(t, e)} aria-label={`${t.title} erledigen`} />
         <button className="title" onClick={() => setOpen(t.id)}>
           {t.title}
+          {t.note && <small>{t.note}</small>}
         </button>
         {t.assignee && <Avatar p={who(t.assignee)} small />}
         {diff < 0 && (
@@ -510,6 +532,7 @@ function Tasks({
       {open && (
         <Sheet onClose={() => setOpen(null)}>
           <h2>{open.title}</h2>
+          <NoteField key={open.id} value={open.note} onSave={(note) => run(() => backend.updateTask(open.id, { note }))} />
           <div className="meta">
             {l && (
               <span className="lastdone">
@@ -776,14 +799,19 @@ function AddTask({
 function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
   const who = useProfiles(data);
   const [title, setTitle] = useState('');
-  const open = data.items.filter((i) => !i.checked);
+  const [forUser, setForUser] = useState<string | null>(null);
+  const [detailId, setDetail] = useState<string | null>(null);
+  const detail = data.items.find((i) => i.id === detailId) ?? null;
+  // Meine Artikel zuerst, dann die für alle, dann die der anderen
+  const rank = (f: string | null) => (f === me.id ? 0 : f ? 2 : 1);
+  const open = data.items.filter((i) => !i.checked).sort((a, b) => rank(a.for_user) - rank(b.for_user));
   const checked = data.items.filter((i) => i.checked);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const t = title.trim();
     if (!t) return;
-    run(() => backend.addItem(t, me.id));
+    run(() => backend.addItem(t, me.id, forUser));
     setTitle('');
   };
 
@@ -796,13 +824,33 @@ function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
         </button>
       </form>
 
+      {data.profiles.length > 1 && title.trim() && (
+        <div className="people" role="group" aria-label="Für wen">
+          {data.profiles.map((p) => (
+            <button
+              type="button"
+              key={p.id}
+              className={forUser === p.id ? 'active' : ''}
+              aria-pressed={forUser === p.id}
+              onClick={() => setForUser(forUser === p.id ? null : p.id)}
+            >
+              <Avatar p={who(p.id)} />
+              <span>{p.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {open.length > 0 && (
         <ul className="list">
           {open.map((i) => (
             <li key={i.id}>
               <button className="check" onClick={() => run(() => backend.toggleItem(i, me.id))} aria-label={`${i.title} abhaken`} />
-              <span className="title">{i.title}</span>
-              <Avatar p={who(i.added_by)} small />
+              <button className="title" onClick={() => setDetail(i.id)}>
+                {i.title}
+                {i.note && <small>{i.note}</small>}
+              </button>
+              {i.for_user && <Avatar p={who(i.for_user)} small />}
             </li>
           ))}
         </ul>
@@ -825,6 +873,27 @@ function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
             Aufräumen
           </button>
         </>
+      )}
+
+      {detail && (
+        <Sheet onClose={() => setDetail(null)}>
+          <h2>{detail.title}</h2>
+          <NoteField key={detail.id} value={detail.note} onSave={(note) => run(() => backend.updateItem(detail.id, { note }))} />
+          <div className="rowbtns">
+            <button
+              className="btn danger"
+              onClick={() => {
+                run(() => backend.deleteItem(detail.id));
+                setDetail(null);
+              }}
+            >
+              Löschen
+            </button>
+            <button className="btn primary" onClick={() => setDetail(null)}>
+              OK
+            </button>
+          </div>
+        </Sheet>
       )}
     </>
   );

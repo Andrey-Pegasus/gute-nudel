@@ -20,6 +20,8 @@ export interface Task {
   assignee: string | null;
   /** nach dem Erledigen ist die nächste Person dran */
   rotate: boolean;
+  /** was man beachten muss */
+  note: string | null;
   created_at: string;
 }
 export interface Completion {
@@ -33,6 +35,9 @@ export interface Item {
   id: string;
   title: string;
   added_by: string;
+  /** für wen der Artikel ist; null = für alle */
+  for_user: string | null;
+  note: string | null;
   checked: boolean;
   checked_by: string | null;
   checked_at: string | null;
@@ -51,7 +56,7 @@ export interface NewTask {
   assignee: string | null;
   rotate: boolean;
 }
-export type TaskPatch = Partial<Pick<Task, 'assignee' | 'rotate' | 'next_due' | 'interval_days'>>;
+export type TaskPatch = Partial<Pick<Task, 'assignee' | 'rotate' | 'next_due' | 'interval_days' | 'note'>>;
 
 /** Wer ist nach dem Erledigen dran? Bei Rotation die Person nach der, die es gemacht hat. */
 export const nextAssignee = (t: Task, doneBy: string, profiles: Profile[]) => {
@@ -69,8 +74,9 @@ export interface Backend {
   updateTask(id: string, patch: TaskPatch): Promise<void>;
   deleteTask(id: string): Promise<void>;
   undoCompletion(c: Completion): Promise<void>;
-  addItem(title: string, userId: string): Promise<void>;
+  addItem(title: string, userId: string, forUser: string | null): Promise<void>;
   toggleItem(i: Item, userId: string): Promise<void>;
+  updateItem(id: string, patch: { note: string | null }): Promise<void>;
   deleteItem(id: string): Promise<void>;
   clearChecked(): Promise<void>;
 }
@@ -158,8 +164,8 @@ function cloudBackend(sb: SupabaseClient): Backend {
         await ok(sb.from('tasks').update({ done: false }).eq('id', c.task_id).eq('kind', 'once'));
       notify();
     },
-    async addItem(title, userId) {
-      await ok(sb.from('shopping_items').insert({ title, added_by: userId }));
+    async addItem(title, userId, forUser) {
+      await ok(sb.from('shopping_items').insert({ title, added_by: userId, for_user: forUser }));
       notify();
     },
     async toggleItem(i, userId) {
@@ -174,6 +180,10 @@ function cloudBackend(sb: SupabaseClient): Backend {
           })
           .eq('id', i.id)
       );
+      notify();
+    },
+    async updateItem(id, patch) {
+      await ok(sb.from('shopping_items').update(patch).eq('id', id));
       notify();
     },
     async deleteItem(id) {
@@ -203,7 +213,9 @@ function localBackend(): Backend {
           ...t,
           assignee: t.assignee ?? null,
           rotate: t.rotate ?? false,
+          note: t.note ?? null,
         }));
+        d.items = d.items.map((i: Item) => ({ ...i, for_user: i.for_user ?? null, note: i.note ?? null }));
         return d;
       }
     } catch {
@@ -241,6 +253,7 @@ function localBackend(): Backend {
           id: id(),
           next_due: t.kind === 'recurring' ? today() : null,
           done: false,
+          note: null,
           created_at: now(),
         });
       }),
@@ -270,12 +283,14 @@ function localBackend(): Backend {
         const task = d.tasks.find((x) => x.id === c.task_id);
         if (task?.kind === 'once') task.done = false;
       }),
-    addItem: (title, userId) =>
+    addItem: (title, userId, forUser) =>
       change((d) => {
         d.items.push({
           id: id(),
           title,
           added_by: userId,
+          for_user: forUser,
+          note: null,
           checked: false,
           checked_by: null,
           checked_at: null,
@@ -289,6 +304,11 @@ function localBackend(): Backend {
         item.checked = !item.checked;
         item.checked_by = item.checked ? userId : null;
         item.checked_at = item.checked ? now() : null;
+      }),
+    updateItem: (iid, patch) =>
+      change((d) => {
+        const item = d.items.find((x) => x.id === iid);
+        if (item) Object.assign(item, patch);
       }),
     deleteItem: (iid) =>
       change((d) => {

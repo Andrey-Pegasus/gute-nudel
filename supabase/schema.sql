@@ -17,6 +17,7 @@ create table public.tasks (
   -- wer dran ist (null = egal wer); bei rotate rückt die Zuweisung nach dem Erledigen weiter
   assignee uuid references public.profiles (id) on delete set null,
   rotate boolean not null default false,
+  note text,
   created_at timestamptz not null default now()
 );
 
@@ -35,6 +36,9 @@ create table public.shopping_items (
   id uuid primary key default gen_random_uuid(),
   title text not null,
   added_by uuid not null references public.profiles (id),
+  -- für wen der Artikel ist (null = für alle)
+  for_user uuid references public.profiles (id) on delete set null,
+  note text,
   checked boolean not null default false,
   checked_by uuid references public.profiles (id),
   checked_at timestamptz,

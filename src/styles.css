@@ -226,6 +226,13 @@ input:focus {
   font-size: 18px;
   overflow-wrap: anywhere;
 }
+.title small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
 .checked .title {
   text-decoration: line-through;
   color: var(--muted);
