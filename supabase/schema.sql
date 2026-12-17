@@ -63,5 +63,10 @@ create policy "verlauf lesen" on public.completions for select to authenticated 
 create policy "verlauf eintragen" on public.completions for insert to authenticated with check (done_by = auth.uid());
 create policy "eigenen eintrag löschen" on public.completions for delete to authenticated using (done_by = auth.uid());
 
+-- Neue Supabase-Projekte geben Tabellen nicht mehr von selbst frei: Rechte nur für Angemeldete
+grant select, insert, update, delete
+  on public.profiles, public.tasks, public.completions, public.shopping_items
+  to authenticated;
+
 -- Echtzeit-Sync zwischen beiden Handys
 alter publication supabase_realtime add table public.profiles, public.tasks, public.completions, public.shopping_items;
