@@ -278,14 +278,6 @@ input:focus {
   font-weight: 900;
   animation: wobble 1.6s ease-in-out infinite;
 }
-.time {
-  flex: none;
-  width: 46px;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
 
 /* Spontane Aufgaben */
 .quicks {
@@ -322,25 +314,52 @@ input:focus {
   align-items: center;
 }
 
-/* Verlauf: Verteilung der Sterne */
-.balance {
+/* Verlauf: Wochenansicht */
+.weeknav {
   display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.weeknav span {
+  flex: 1;
+  text-align: center;
+  font-weight: 800;
+  font-size: 19px;
+}
+.weeknav .round {
+  width: 44px;
+  height: 44px;
+  font-size: 26px;
+}
+.personhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 4px;
+  font-weight: 800;
+  font-size: 18px;
+}
+.personhead.idle {
+  opacity: 0.5;
+}
+.tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
   height: 28px;
-  border: var(--line);
-  border-radius: 999px;
-  box-shadow: var(--drop);
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--ok);
+  color: #2b2118;
+  font-size: 14px;
+  font-weight: 900;
+}
+.tick.open {
   background: var(--soft);
-  overflow: hidden;
-}
-.balance span {
-  flex-basis: 0;
-  transition: flex-grow 0.3s;
-}
-.balance span + span {
-  border-left: var(--line);
 }
 
-/* Verlauf: Personenfilter */
+/* Personenauswahl */
 .people {
   display: flex;
   gap: 10px;

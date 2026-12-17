@@ -20,8 +20,6 @@ export interface Task {
   assignee: string | null;
   /** nach dem Erledigen ist die nächste Person dran */
   rotate: boolean;
-  /** Aufwand in Sternen, 1–3 */
-  effort: number;
   created_at: string;
 }
 export interface Completion {
@@ -30,8 +28,6 @@ export interface Completion {
   title: string;
   done_by: string;
   done_at: string;
-  /** Aufwand der Aufgabe zum Zeitpunkt des Erledigens */
-  effort: number;
 }
 export interface Item {
   id: string;
@@ -54,9 +50,8 @@ export interface NewTask {
   interval_days: number | null;
   assignee: string | null;
   rotate: boolean;
-  effort: number;
 }
-export type TaskPatch = Partial<Pick<Task, 'assignee' | 'rotate' | 'effort' | 'next_due' | 'interval_days'>>;
+export type TaskPatch = Partial<Pick<Task, 'assignee' | 'rotate' | 'next_due' | 'interval_days'>>;
 
 /** Wer ist nach dem Erledigen dran? Bei Rotation die Person nach der, die es gemacht hat. */
 export const nextAssignee = (t: Task, doneBy: string, profiles: Profile[]) => {
@@ -138,7 +133,7 @@ function cloudBackend(sb: SupabaseClient): Backend {
       notify();
     },
     async completeTask(t, userId, profiles) {
-      await ok(sb.from('completions').insert({ task_id: t.id, title: t.title, done_by: userId, effort: t.effort }));
+      await ok(sb.from('completions').insert({ task_id: t.id, title: t.title, done_by: userId }));
       if (t.kind === 'recurring')
         await ok(
           sb
@@ -203,14 +198,12 @@ function localBackend(): Backend {
     try {
       const d = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
       if (d) {
-        // ältere lokale Daten kennen Zuweisung und Aufwand noch nicht
+        // ältere lokale Daten kennen die Zuweisung noch nicht
         d.tasks = d.tasks.map((t: Task) => ({
           ...t,
           assignee: t.assignee ?? null,
           rotate: t.rotate ?? false,
-          effort: t.effort ?? 1,
         }));
-        d.completions = d.completions.map((c: Completion) => ({ ...c, effort: c.effort ?? 1 }));
         return d;
       }
     } catch {
@@ -253,7 +246,7 @@ function localBackend(): Backend {
       }),
     completeTask: (t, userId) =>
       change((d) => {
-        d.completions.push({ id: id(), task_id: t.id, title: t.title, done_by: userId, done_at: now(), effort: t.effort });
+        d.completions.push({ id: id(), task_id: t.id, title: t.title, done_by: userId, done_at: now() });
         const task = d.tasks.find((x) => x.id === t.id);
         if (!task) return;
         if (task.kind === 'recurring') {

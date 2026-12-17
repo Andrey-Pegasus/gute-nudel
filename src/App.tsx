@@ -28,14 +28,8 @@ const localDay = (iso: string) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 };
-const dayLabel = (day: string) => {
-  const diff = dayDiff(day);
-  if (diff === 0) return 'Heute';
-  if (diff === -1) return 'Gestern';
-  return new Date(day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
-};
-const timeLabel = (iso: string) =>
-  new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+/** Montag der Woche als Abstand in Tagen zu heute; offset zählt Wochen zurück (0 = diese Woche) */
+const weekStart = (offset: number) => -((new Date().getDay() + 6) % 7) + offset * 7;
 const shortDate = (iso: string) => {
   const diff = dayDiff(localDay(iso));
   if (diff === 0) return 'heute';
@@ -433,7 +427,6 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
               </div>
             </>
           )}
-          <Effort value={open.effort} onChange={(effort) => run(() => backend.updateTask(open.id, { effort }))} />
           {open.kind !== 'anytime' && (
             <Assign
               data={data}
@@ -467,26 +460,6 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
         </Sheet>
       )}
     </>
-  );
-}
-
-/** Aufwand in Sternen: zählt im Fairness-Überblick */
-function Effort({ value, onChange }: { value: number; onChange: (n: number) => void }) {
-  return (
-    <div className="segment" role="group" aria-label="Aufwand">
-      {[1, 2, 3].map((n) => (
-        <button
-          type="button"
-          key={n}
-          className={value === n ? 'active' : ''}
-          aria-pressed={value === n}
-          aria-label={`Aufwand ${n}`}
-          onClick={() => onChange(n)}
-        >
-          {'★'.repeat(n)}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -540,7 +513,6 @@ function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run
   const [interval, setIntervalDays] = useState(7);
   const [assignee, setAssignee] = useState<string | null>(null);
   const [rotate, setRotate] = useState(false);
-  const [effort, setEffort] = useState(1);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -553,7 +525,6 @@ function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run
         interval_days: kind === 'recurring' ? interval : null,
         assignee: kind === 'anytime' ? null : assignee,
         rotate: kind === 'recurring' && rotate,
-        effort,
       })
     );
     onClose();
@@ -585,7 +556,6 @@ function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run
             ))}
           </div>
         )}
-        <Effort value={effort} onChange={setEffort} />
         {kind !== 'anytime' && (
           <Assign
             data={data}
@@ -672,93 +642,98 @@ function Shopping({ data, me, run }: { data: Data; me: Profile; run: Run }) {
   );
 }
 
-// ---------- Verlauf ----------
+// ---------- Verlauf: wer hat in der Woche was gemacht ----------
 
 function History({ data, me, run }: { data: Data; me: Profile; run: Run }) {
   const who = useProfiles(data);
-  const [filter, setFilter] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<Completion | null>(null);
+  const from = weekStart(offset);
 
-  // Fairness: Sterne je Person in den letzten 30 Tagen
-  const scores = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of data.completions)
-      if (dayDiff(localDay(c.done_at)) > -30) m.set(c.done_by, (m.get(c.done_by) ?? 0) + c.effort);
-    return m;
-  }, [data.completions]);
-  const total = [...scores.values()].reduce((a, b) => a + b, 0);
-
-  const days = useMemo(() => {
-    const groups = new Map<string, Completion[]>();
+  // Person -> Aufgabe -> Einträge dieser Woche (neueste zuerst)
+  const byPerson = useMemo(() => {
+    const m = new Map<string, Map<string, Completion[]>>();
     for (const c of data.completions) {
-      if (filter && c.done_by !== filter) continue;
-      const day = localDay(c.done_at);
-      groups.set(day, [...(groups.get(day) ?? []), c]);
+      const d = dayDiff(localDay(c.done_at));
+      if (d < from || d >= from + 7) continue;
+      const titles = m.get(c.done_by) ?? new Map<string, Completion[]>();
+      titles.set(c.title, [...(titles.get(c.title) ?? []), c]);
+      m.set(c.done_by, titles);
     }
-    return [...groups.entries()];
-  }, [data.completions, filter]);
+    return m;
+  }, [data.completions, from]);
+
+  // Was diese Woche noch offen ist
+  const todo =
+    offset === 0
+      ? data.tasks.filter(
+          (t) =>
+            (t.kind === 'recurring' && dayDiff(t.next_due ?? today()) < from + 7) || (t.kind === 'once' && !t.done)
+        )
+      : [];
+
+  const fmt = (n: number) =>
+    new Date(addDays(from + n) + 'T12:00').toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
+  const label = offset === 0 ? 'Diese Woche' : offset === -1 ? 'Letzte Woche' : `${fmt(0)} – ${fmt(6)}`;
 
   return (
     <>
-      {data.profiles.length > 1 && total > 0 && (
-        <div className="balance" role="img" aria-label="Verteilung der letzten 30 Tage">
-          {data.profiles.map((p) => (
-            <span key={p.id} style={{ flexGrow: scores.get(p.id) ?? 0, background: who(p.id).color }} />
-          ))}
-        </div>
-      )}
+      <div className="weeknav">
+        <button className="btn round" aria-label="Woche davor" onClick={() => setOffset(offset - 1)}>
+          ‹
+        </button>
+        <span>{label}</span>
+        <button className="btn round" aria-label="Woche danach" disabled={offset === 0} onClick={() => setOffset(offset + 1)}>
+          ›
+        </button>
+      </div>
 
-      {data.profiles.length > 1 && (
-        <div className="people">
-          {data.profiles.map((p) => (
-            <button
-              key={p.id}
-              className={filter === p.id ? 'active' : ''}
-              onClick={() => setFilter(filter === p.id ? null : p.id)}
-              aria-label={`Nur ${p.name}`}
-              aria-pressed={filter === p.id}
-            >
+      {data.profiles.map((p) => {
+        const titles = [...(byPerson.get(p.id)?.entries() ?? [])];
+        return (
+          <section key={p.id}>
+            <div className={`personhead ${titles.length ? '' : 'idle'}`}>
               <Avatar p={who(p.id)} />
-              <span>★ {scores.get(p.id) ?? 0}</span>
-            </button>
+              <span>{p.name}</span>
+            </div>
+            {titles.length > 0 && (
+              <ul className="list">
+                {titles.map(([title, list]) => (
+                  <li key={title}>
+                    <span className="tick">✓</span>
+                    {p.id === me.id ? (
+                      <button className="title" onClick={() => setOpen(list[0])}>
+                        {title}
+                      </button>
+                    ) : (
+                      <span className="title">{title}</span>
+                    )}
+                    {list.length > 1 && <span className="due">×{list.length}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+
+      {todo.length > 0 && (
+        <ul className="list later" aria-label="Noch offen">
+          {todo.map((t) => (
+            <li key={t.id}>
+              <span className="tick open" />
+              <span className="title">{t.title}</span>
+              {t.assignee && <Avatar p={who(t.assignee)} small />}
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-
-      {days.length === 0 && (
-        <div className="happy">
-          <Sprite rows={NUDEL} size={120} className="bounce" />
-        </div>
-      )}
-
-      {days.map(([day, list]) => (
-        <section key={day}>
-          <h2>{dayLabel(day)}</h2>
-          <ul className="list">
-            {list.map((c) => (
-              <li key={c.id}>
-                <span className="time">{timeLabel(c.done_at)}</span>
-                {c.done_by === me.id ? (
-                  <button className="title" onClick={() => setOpen(c)}>
-                    {c.title}
-                  </button>
-                ) : (
-                  <span className="title">{c.title}</span>
-                )}
-                <Avatar p={who(c.done_by)} small />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
 
       {open && (
         <Sheet onClose={() => setOpen(null)}>
           <h2>{open.title}</h2>
           <div className="meta">
-            <span className="due">
-              {shortDate(open.done_at)}, {timeLabel(open.done_at)}
-            </span>
+            <span className="due">{shortDate(open.done_at)}</span>
           </div>
           <button
             className="btn danger wide"
