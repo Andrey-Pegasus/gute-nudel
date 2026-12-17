@@ -322,6 +322,24 @@ input:focus {
   align-items: center;
 }
 
+/* Verlauf: Verteilung der Sterne */
+.balance {
+  display: flex;
+  height: 28px;
+  border: var(--line);
+  border-radius: 999px;
+  box-shadow: var(--drop);
+  background: var(--soft);
+  overflow: hidden;
+}
+.balance span {
+  flex-basis: 0;
+  transition: flex-grow 0.3s;
+}
+.balance span + span {
+  border-left: var(--line);
+}
+
 /* Verlauf: Personenfilter */
 .people {
   display: flex;

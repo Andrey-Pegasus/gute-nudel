@@ -393,6 +393,7 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
               </span>
             )}
           </div>
+          <Effort value={open.effort} onChange={(effort) => run(() => backend.updateTask(open.id, { effort }))} />
           {open.kind !== 'anytime' && (
             <Assign
               data={data}
@@ -426,6 +427,26 @@ function Tasks({ data, me, run, say }: { data: Data; me: Profile; run: Run; say:
         </Sheet>
       )}
     </>
+  );
+}
+
+/** Aufwand in Sternen: zählt im Fairness-Überblick */
+function Effort({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <div className="segment" role="group" aria-label="Aufwand">
+      {[1, 2, 3].map((n) => (
+        <button
+          type="button"
+          key={n}
+          className={value === n ? 'active' : ''}
+          aria-pressed={value === n}
+          aria-label={`Aufwand ${n}`}
+          onClick={() => onChange(n)}
+        >
+          {'★'.repeat(n)}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -478,6 +499,7 @@ function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run
   const [interval, setIntervalDays] = useState(7);
   const [assignee, setAssignee] = useState<string | null>(null);
   const [rotate, setRotate] = useState(false);
+  const [effort, setEffort] = useState(1);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -490,6 +512,7 @@ function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run
         interval_days: kind === 'recurring' ? interval : null,
         assignee: kind === 'anytime' ? null : assignee,
         rotate: kind === 'recurring' && rotate,
+        effort,
       })
     );
     onClose();
@@ -521,6 +544,7 @@ function AddTask({ data, me, run, onClose }: { data: Data; me: Profile; run: Run
             ))}
           </div>
         )}
+        <Effort value={effort} onChange={setEffort} />
         {kind !== 'anytime' && (
           <Assign
             data={data}
@@ -614,6 +638,15 @@ function History({ data, me, run }: { data: Data; me: Profile; run: Run }) {
   const [filter, setFilter] = useState<string | null>(null);
   const [open, setOpen] = useState<Completion | null>(null);
 
+  // Fairness: Sterne je Person in den letzten 30 Tagen
+  const scores = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of data.completions)
+      if (dayDiff(localDay(c.done_at)) > -30) m.set(c.done_by, (m.get(c.done_by) ?? 0) + c.effort);
+    return m;
+  }, [data.completions]);
+  const total = [...scores.values()].reduce((a, b) => a + b, 0);
+
   const days = useMemo(() => {
     const groups = new Map<string, Completion[]>();
     for (const c of data.completions) {
@@ -626,6 +659,14 @@ function History({ data, me, run }: { data: Data; me: Profile; run: Run }) {
 
   return (
     <>
+      {data.profiles.length > 1 && total > 0 && (
+        <div className="balance" role="img" aria-label="Verteilung der letzten 30 Tage">
+          {data.profiles.map((p) => (
+            <span key={p.id} style={{ flexGrow: scores.get(p.id) ?? 0, background: who(p.id).color }} />
+          ))}
+        </div>
+      )}
+
       {data.profiles.length > 1 && (
         <div className="people">
           {data.profiles.map((p) => (
@@ -637,7 +678,7 @@ function History({ data, me, run }: { data: Data; me: Profile; run: Run }) {
               aria-pressed={filter === p.id}
             >
               <Avatar p={who(p.id)} />
-              <span>{p.name}</span>
+              <span>★ {scores.get(p.id) ?? 0}</span>
             </button>
           ))}
         </div>

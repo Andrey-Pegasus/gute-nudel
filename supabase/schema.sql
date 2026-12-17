@@ -17,6 +17,8 @@ create table public.tasks (
   -- wer dran ist (null = egal wer); bei rotate rückt die Zuweisung nach dem Erledigen weiter
   assignee uuid references public.profiles (id) on delete set null,
   rotate boolean not null default false,
+  -- Aufwand in Sternen für den Fairness-Überblick
+  effort int not null default 1 check (effort between 1 and 3),
   created_at timestamptz not null default now()
 );
 
@@ -27,7 +29,8 @@ create table public.completions (
   task_id uuid references public.tasks (id) on delete set null,
   title text not null,
   done_by uuid not null references public.profiles (id),
-  done_at timestamptz not null default now()
+  done_at timestamptz not null default now(),
+  effort int not null default 1
 );
 create index completions_done_at on public.completions (done_at desc);
 
