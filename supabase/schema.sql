@@ -18,6 +18,8 @@ create table public.tasks (
   assignee uuid references public.profiles (id) on delete set null,
   rotate boolean not null default false,
   note text,
+  -- wer die Aufgabe angelegt hat; nur diese Person darf sie löschen (null = alle)
+  created_by uuid references public.profiles (id) on delete set null default auth.uid(),
   created_at timestamptz not null default now()
 );
 
@@ -59,7 +61,11 @@ create policy "profiles lesen" on public.profiles for select to authenticated us
 create policy "eigenes profil anlegen" on public.profiles for insert to authenticated with check (id = auth.uid());
 create policy "eigenes profil ändern" on public.profiles for update to authenticated using (id = auth.uid());
 
-create policy "tasks alles" on public.tasks for all to authenticated using (true) with check (true);
+create policy "tasks lesen" on public.tasks for select to authenticated using (true);
+create policy "tasks anlegen" on public.tasks for insert to authenticated with check (true);
+create policy "tasks ändern" on public.tasks for update to authenticated using (true) with check (true);
+create policy "tasks löschen" on public.tasks for delete to authenticated
+  using (created_by is null or created_by = auth.uid());
 create policy "shopping alles" on public.shopping_items for all to authenticated using (true) with check (true);
 
 create policy "verlauf lesen" on public.completions for select to authenticated using (true);

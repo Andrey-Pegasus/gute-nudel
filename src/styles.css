@@ -243,6 +243,11 @@ input:focus {
   font-size: 14px;
   font-weight: 600;
 }
+.title.hold {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .checked .title {
   text-decoration: line-through;
   color: var(--muted);

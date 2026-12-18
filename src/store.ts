@@ -22,6 +22,8 @@ export interface Task {
   rotate: boolean;
   /** was man beachten muss */
   note: string | null;
+  /** wer die Aufgabe angelegt hat; nur diese Person darf zuweisen und löschen (null = alle) */
+  created_by: string | null;
   created_at: string;
 }
 export interface Completion {
@@ -72,7 +74,8 @@ export interface Backend {
   load(): Promise<Data>;
   onChange(cb: () => void): () => void;
   saveProfile(id: string, name: string): Promise<void>;
-  addTask(t: NewTask): Promise<void>;
+  /** gibt die Kennung der neuen Aufgabe zurück */
+  addTask(t: NewTask): Promise<string>;
   completeTask(t: Task, userId: string, profiles: Profile[]): Promise<Completion>;
   updateTask(id: string, patch: TaskPatch): Promise<void>;
   deleteTask(id: string): Promise<void>;
@@ -137,10 +140,15 @@ function cloudBackend(sb: SupabaseClient): Backend {
       notify();
     },
     async addTask(t) {
-      await ok(
-        sb.from('tasks').insert({ ...t, next_due: t.kind === 'recurring' ? today() : null })
+      const row = await ok(
+        sb
+          .from('tasks')
+          .insert({ ...t, next_due: t.kind === 'recurring' ? today() : null })
+          .select('id')
+          .single()
       );
       notify();
+      return (row as { id: string }).id;
     },
     async completeTask(t, userId, profiles) {
       const c = await ok(
@@ -240,6 +248,7 @@ function localBackend(): Backend {
           assignee: t.assignee ?? null,
           rotate: t.rotate ?? false,
           note: t.note ?? null,
+          created_by: t.created_by ?? null,
         }));
         d.items = d.items.map((i: Item) => ({ ...i, for_user: i.for_user ?? null, note: i.note ?? null }));
         return d;
@@ -272,17 +281,21 @@ function localBackend(): Backend {
       change((d) => {
         d.profiles = [...d.profiles.filter((p) => p.id !== pid), { id: pid, name }];
       }),
-    addTask: (t) =>
-      change((d) => {
+    addTask: async (t) => {
+      const tid = id();
+      await change((d) => {
         d.tasks.push({
           ...t,
-          id: id(),
+          id: tid,
           next_due: t.kind === 'recurring' ? today() : null,
           done: false,
           note: null,
+          created_by: LOCAL_USER,
           created_at: now(),
         });
-      }),
+      });
+      return tid;
+    },
     completeTask: async (t, userId) => {
       const c: Completion = {
         id: id(),

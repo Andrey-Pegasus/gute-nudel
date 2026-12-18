@@ -61,6 +61,12 @@ export async function disablePush() {
   await sub.unsubscribe();
 }
 
+/** Neue oder jemandem zugewiesene Aufgabe weitersagen; wer sie bekommt, entscheidet die Funktion */
+export function announceTask(taskId: string) {
+  if (!supabase) return;
+  call({ type: 'added', id: taskId }).catch(() => {});
+}
+
 /** Den anderen sagen, dass etwas erledigt ist. Fehler sind egal: die Aufgabe ist trotzdem abgehakt. */
 export function announceDone(completionId: string) {
   if (!supabase) return;

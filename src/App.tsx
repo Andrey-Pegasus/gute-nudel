@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { announceDone, disablePush, enablePush, pushEnabled, pushSupported } from './push';
+import { announceDone, announceTask, disablePush, enablePush, pushEnabled, pushSupported } from './push';
 import {
   backend,
   supabase,
@@ -366,52 +366,13 @@ export default function App() {
     },
     [commit, undo]
   );
-  // Nach dem Abhaken: kurz anbieten, es zurückzunehmen
-  const announce = useRef<{ id: string; timer: number } | null>(null);
-  const flushAnnounce = useCallback(() => {
-    const a = announce.current;
-    if (!a) return;
-    window.clearTimeout(a.timer);
-    announce.current = null;
-    announceDone(a.id);
-  }, []);
-  const done = useCallback(
-    (c: Completion) => {
-      commit();
-      // Den anderen erst Bescheid geben, wenn es nicht mehr zurückgenommen wird
-      flushAnnounce();
-      announce.current = { id: c.id, timer: window.setTimeout(flushAnnounce, 5000) };
-      setSnack({
-        id: c.id,
-        title: c.title,
-        icon: '✓',
-        undo: () => {
-          setSnack(null);
-          if (announce.current?.id === c.id) {
-            window.clearTimeout(announce.current.timer);
-            announce.current = null;
-          }
-          run(() => backend.undoCompletion(c, true));
-        },
-      });
-      window.setTimeout(() => setSnack((cur) => (cur?.id === c.id ? null : cur)), 5000);
-    },
-    [commit, run, flushAnnounce]
-  );
+  // Nach dem Abhaken den anderen Bescheid geben; zurücknehmen geht über den Verlauf
+  const done = useCallback((c: Completion) => announceDone(c.id), []);
   useEffect(() => {
     // App wird geschlossen oder in den Hintergrund gelegt: nicht mehr warten
-    const leave = () => {
-      commit();
-      flushAnnounce();
-    };
-    const hide = () => document.visibilityState === 'hidden' && flushAnnounce();
-    window.addEventListener('pagehide', leave);
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      window.removeEventListener('pagehide', leave);
-      document.removeEventListener('visibilitychange', hide);
-    };
-  }, [commit, flushAnnounce]);
+    window.addEventListener('pagehide', commit);
+    return () => window.removeEventListener('pagehide', commit);
+  }, [commit]);
 
   const loading = (
     <div className="center">
@@ -522,6 +483,16 @@ function useLongPress(fn: () => void) {
   };
 }
 
+/** Eigener Eintrag im Verlauf: lange drücken öffnet das Zurücknehmen */
+function HoldTitle({ title, onHold }: { title: string; onHold: () => void }) {
+  const lp = useLongPress(onHold);
+  return (
+    <button className="title hold" {...lp.handlers}>
+      {title}
+    </button>
+  );
+}
+
 /** Vorlage: Tippen = als offene Aufgabe eintragen, lange drücken = Details */
 function QuickChip({ t, onDone, onOpen }: { t: Task; onDone: () => void; onOpen: () => void }) {
   const lp = useLongPress(onOpen);
@@ -608,6 +579,8 @@ function Tasks({
   };
 
   const l = open && last.get(open.id);
+  // Zuweisen und Löschen darf nur, wer die Aufgabe angelegt hat (ältere Aufgaben ohne Angabe: alle)
+  const mine = !!open && (!open.created_by || open.created_by === me.id);
 
   // Flexible Planung: Fälligkeit tageweise verschieben oder einmal aussetzen
   const dueDiff = open?.next_due ? dayDiff(open.next_due) : 0;
@@ -692,26 +665,34 @@ function Tasks({
               />
             </>
           )}
-          {open.kind !== 'anytime' && (
+          {open.kind !== 'anytime' && mine && (
             <Assign
               data={data}
               meId={me.id}
               assignee={open.assignee}
               rotate={open.rotate}
               canRotate={open.kind === 'recurring'}
-              onChange={(assignee, rotate) => run(() => backend.updateTask(open.id, { assignee, rotate }))}
+              onChange={(assignee, rotate) =>
+                run(async () => {
+                  await backend.updateTask(open.id, { assignee, rotate });
+                  // jemand anderem gegeben: Bescheid sagen
+                  if (assignee && assignee !== me.id && assignee !== open.assignee) announceTask(open.id);
+                })
+              }
             />
           )}
           <div className="rowbtns">
-            <button
-              className="btn danger"
-              onClick={() => {
-                remove({ kind: 'task', id: open.id, title: open.title });
-                setOpen(null);
-              }}
-            >
-              Löschen
-            </button>
+            {mine && (
+              <button
+                className="btn danger"
+                onClick={() => {
+                  remove({ kind: 'task', id: open.id, title: open.title });
+                  setOpen(null);
+                }}
+              >
+                Löschen
+              </button>
+            )}
             <button
               className="btn primary"
               onClick={(e) => {
@@ -819,7 +800,11 @@ function AddTask({
   // Vorlage antippen: als offene Aufgabe in die Liste legen (nicht doppelt)
   const pick = (t: Task) => {
     if (!data.tasks.some((x) => x.kind === 'once' && !x.done && x.title === t.title))
-      run(() => backend.addTask({ title: t.title, kind: 'once', interval_days: null, assignee: null, rotate: false }));
+      run(async () =>
+        announceTask(
+          await backend.addTask({ title: t.title, kind: 'once', interval_days: null, assignee: null, rotate: false })
+        )
+      );
     onClose();
   };
   // Schritt für Schritt: was + Art -> (wie oft) -> (wer)
@@ -833,14 +818,14 @@ function AddTask({
   const hasPeople = data.profiles.length > 1;
 
   const create = (k: Kind) => {
-    run(() =>
-      backend.addTask({
+    run(async () =>
+      announceTask(await backend.addTask({
         title: t,
         kind: k,
         interval_days: k === 'recurring' ? interval : null,
         assignee,
         rotate: k === 'recurring' && rotate,
-      })
+      }))
     );
     onClose();
   };
@@ -1090,9 +1075,7 @@ function History({ data, me, run }: { data: Data; me: Profile; run: Run }) {
                   <li key={title}>
                     <span className="tick">✓</span>
                     {p.id === me.id ? (
-                      <button className="title" onClick={() => setOpen(list[0])}>
-                        {title}
-                      </button>
+                      <HoldTitle title={title} onHold={() => setOpen(list[0])} />
                     ) : (
                       <span className="title">{title}</span>
                     )}
