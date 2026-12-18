@@ -29,7 +29,7 @@ grant select, update on public.push_config to service_role;
 grant select, delete on public.push_subscriptions to service_role;
 grant select on public.profiles, public.tasks, public.completions to service_role;
 
--- Stündlicher Anstoß; die Funktion verschickt die Erinnerung nur um 8 Uhr deutscher Zeit
+-- Stündlicher Anstoß; die Funktion verschickt die Erinnerung nur um 18 Uhr deutscher Zeit
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 select cron.schedule(
@@ -42,7 +42,9 @@ select cron.schedule(
       'Content-Type', 'application/json',
       'x-cron-secret', (select cron_secret from public.push_config)
     ),
-    body := '{"type":"reminder"}'::jsonb
+    body := '{"type":"reminder"}'::jsonb,
+    -- der erste Aufruf nach einer Pause braucht länger als die üblichen 5 Sekunden
+    timeout_milliseconds := 30000
   );
   $$
 );

@@ -4,12 +4,13 @@
 //   GET                      → öffentlicher Schlüssel, mit dem sich ein Gerät anmeldet
 //   POST {type:'test'}       → Probe an die eigenen Geräte (angemeldet)
 //   POST {type:'done', id}   → „X hat Y erledigt“ an alle anderen (angemeldet)
+//   POST {type:'added', id}  → neue oder zugewiesene Aufgabe: an die Person, sonst an alle anderen
 //   POST {type:'reminder'}   → tägliche Erinnerung (nur der Zeitplan der Datenbank)
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import * as webpush from 'jsr:@negrel/webpush@0.5.0';
 
 const APP_URL = 'https://andrey-pegasus.github.io/gute-nudel/';
-const REMIND_HOUR = 8; // deutsche Zeit
+const REMIND_HOUR = 18; // deutsche Zeit
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -74,7 +75,9 @@ Deno.serve(async (req) => {
     if (body.type === 'reminder') {
       const { data: cfg } = await admin.from('push_config').select('cron_secret').eq('id', 1).single();
       if (!cfg || req.headers.get('x-cron-secret') !== cfg.cron_secret) return json({ error: 'nicht erlaubt' }, 401);
-      if (Number(berlin({ hour: '2-digit', hour12: false })) !== REMIND_HOUR) return json({ skipped: true });
+      // force: zum Ausprobieren sofort verschicken, unabhängig von der Uhrzeit
+      if (!body.force && Number(berlin({ hour: '2-digit', hour12: false })) !== REMIND_HOUR)
+        return json({ skipped: true });
 
       const today = berlin({ year: 'numeric', month: '2-digit', day: '2-digit' });
       const [{ data: subs }, { data: tasks }] = await Promise.all([
@@ -122,6 +125,24 @@ Deno.serve(async (req) => {
         title: `${me?.name ?? 'Jemand'} war fleißig`,
         body: `${c.title} ist erledigt`,
         tag: `erledigt-${body.id}`,
+      }));
+      return json({ sent });
+    }
+
+    if (body.type === 'added') {
+      const { data: t } = await admin.from('tasks').select('title, assignee').eq('id', body.id).single();
+      // Sich selbst zugewiesen oder schon wieder gelöscht: nichts verschicken
+      if (!t || t.assignee === user.id) return json({ sent: 0 });
+      const others = admin.from('push_subscriptions').select('*');
+      const [{ data: subs }, { data: me }] = await Promise.all([
+        t.assignee ? others.eq('user_id', t.assignee) : others.neq('user_id', user.id),
+        admin.from('profiles').select('name').eq('id', user.id).single(),
+      ]);
+      const name = me?.name ?? 'Jemand';
+      const sent = await send((subs ?? []) as Sub[], () => ({
+        title: t.assignee ? `${name} hat was für dich` : `${name} hat was Neues`,
+        body: t.assignee ? t.title : `${t.title} ist frei`,
+        tag: `neu-${body.id}`,
       }));
       return json({ sent });
     }
